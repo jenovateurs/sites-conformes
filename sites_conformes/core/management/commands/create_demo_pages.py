@@ -1,5 +1,6 @@
 import os
 
+import swapper
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from faker import Faker
@@ -8,7 +9,6 @@ from wagtail.images import get_image_model
 from wagtail.rich_text import RichText
 
 from sites_conformes.blog.models import BlogIndexPage
-from sites_conformes.core.models import ContentPage
 from sites_conformes.core.services.accessors import (
     get_or_create_catalog_index_page,
     get_or_create_content_page,
@@ -16,6 +16,8 @@ from sites_conformes.core.services.accessors import (
 )
 from sites_conformes.core.utils import get_default_site, import_image
 from sites_conformes.forms.models import FormField, FormPage
+
+ContentPage = swapper.load_model("sites_conformes_core", "ContentPage")
 
 ALL_ALLOWED_SLUGS = ["blog_index", "publications", "menu_page", "form", "common_blocks", "hero_blocks"]
 
@@ -223,6 +225,7 @@ class Command(BaseCommand):
             {
                 "sort_order": 2,
                 "clean_name": "adresse_email",
+                "autocomplete": "email",
                 "label": "Adresse email",
                 "required": True,
                 "page": form_page,
@@ -240,6 +243,7 @@ class Command(BaseCommand):
             {
                 "sort_order": 4,
                 "clean_name": "url",
+                "autocomplete": "url",
                 "label": "URL",
                 "required": True,
                 "page": form_page,
@@ -354,15 +358,18 @@ class Command(BaseCommand):
         text = "".join(f"<p>{p}</p>" for p in fake.paragraphs(nb=3))
         body.append(("paragraph", RichText(text)))
 
-        # image (CenteredImageBlock - ImageChooserBlock)
+        # image (CenteredImageBlock)
         body.append(
             (
                 "image",
                 {
                     "title": fake.sentence(nb_words=4),
                     "heading_tag": "h3",
-                    "image": img_femme,
-                    "alt": "Une femme devant un ordinateur",
+                    "image": {
+                        "image": img_femme,
+                        "alt_text": "Une femme devant un ordinateur",
+                        "decorative": False,
+                    },
                     "caption": fake.sentence(nb_words=6),
                     "width": "",
                     "image_ratio": "",
@@ -732,7 +739,7 @@ class Command(BaseCommand):
                     "title": fake.sentence(nb_words=4),
                     "heading_tag": "h3",
                     "description": RichText(f"<p>{fake.sentence()}</p>"),
-                    "image": img_error,
+                    "image": {"image": img_error, "alt_text": "", "decorative": True},
                     "link": {
                         "link_type": "external_url",
                         "external_url": fake.url(),
@@ -845,7 +852,7 @@ class Command(BaseCommand):
                                 "title": fake.sentence(nb_words=3),
                                 "heading_tag": "h3",
                                 "description": RichText(f"<p>{fake.sentence()}</p>"),
-                                "image": img_error,
+                                "image": {"image": img_error, "alt_text": "", "decorative": True},
                                 "link": {
                                     "link_type": "external_url",
                                     "external_url": fake.url(),
@@ -869,7 +876,7 @@ class Command(BaseCommand):
                                 "title": fake.sentence(nb_words=3),
                                 "heading_tag": "h3",
                                 "description": RichText(f"<p>{fake.sentence()}</p>"),
-                                "image": img_error,
+                                "image": {"image": img_error, "alt_text": "", "decorative": True},
                                 "link": {
                                     "link_type": "external_url",
                                     "external_url": fake.url(),

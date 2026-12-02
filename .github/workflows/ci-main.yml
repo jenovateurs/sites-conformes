@@ -1,6 +1,12 @@
 name: 🔮 CI - Main checks
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, production, multisite]
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -28,27 +34,41 @@ jobs:
         ports:
           - 5432:5432
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 📔 Install just
-        uses: extractions/setup-just@v2
+        uses: extractions/setup-just@v4
       - name: 🐍 Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: 📦 Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext
       - name: 🐍 Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.3.0
       - name: 🌍 Install dependencies
         run: |
           uv sync --no-group dev
       - name: 📄 Copy empty .env.test to .env
         run: |
           cp .env.test .env
+      - name: 🌍 Compile translation files
+        run: |
+          just compilemessages
       - name: 💾 Collect static files
         run: |
           just collectstatic
       - name: 🤹‍ Run the unit tests
         run: |
           just unittest
+      - name: 🔀 Run the demo project tests (swapped content page model)
+        working-directory: demo
+        env:
+          DJANGO_SETTINGS_MODULE: demo.settings.dev
+        run: |
+          uv sync
+          uv run python manage.py test
       - name: 🎨 Deploy starter content
         run: |
           just init

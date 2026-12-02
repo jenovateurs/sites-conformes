@@ -42,6 +42,7 @@ def getenv_bool(key: str, default: bool) -> bool:
 SF_USE_DB_STORAGE = getenv_bool("SF_USE_DB_STORAGE", False)
 SF_USE_WHITENOISE = getenv_bool("SF_USE_WHITENOISE", False)
 PROCONNECT_ACTIVATED = os.getenv("PROCONNECT_ACTIVATED", "") in ("1", "True")
+SF_DISABLE_LOCAL_LOGIN = getenv_bool("SF_DISABLE_LOCAL_LOGIN", False)
 ```
 
 ### INSTALLED_APPS
@@ -52,6 +53,7 @@ INSTALLED_APPS.extend([
     # Le package lui-même (fournit les templates de base partagés)
     "sites_conformes",
     # Les apps qu’il contient
+    "sites_conformes.customimages",
     "sites_conformes.core",
     "sites_conformes.blog",
     "sites_conformes.events",
@@ -77,10 +79,19 @@ if PROCONNECT_ACTIVATED:
         "mozilla_django_oidc",
         "sites_conformes.proconnect",
     ]
-    AUTHENTICATION_BACKENDS = [
-        "django.contrib.auth.backends.ModelBackend",
-        "sites_conformes.proconnect.backends.OIDCAuthenticationBackend",
-    ]
+    # Avec SF_DISABLE_LOCAL_LOGIN, on retire ModelBackend pour que la connexion
+    # par mot de passe soit réellement impossible (masquer le formulaire ne suffit pas)
+    if SF_DISABLE_LOCAL_LOGIN:
+        AUTHENTICATION_BACKENDS = []
+        WAGTAIL_PASSWORD_RESET_ENABLED = False
+        WAGTAIL_PASSWORD_MANAGEMENT_ENABLED = False
+        WAGTAILUSERS_PASSWORD_ENABLED = False
+    else:
+        AUTHENTICATION_BACKENDS = [
+            "django.contrib.auth.backends.ModelBackend",
+        ]
+
+    AUTHENTICATION_BACKENDS.append("sites_conformes.proconnect.backends.OIDCAuthenticationBackend")
 ```
 
 ### Context processors
@@ -89,7 +100,6 @@ if PROCONNECT_ACTIVATED:
 TEMPLATES[0]["OPTIONS"]["context_processors"].extend([
     "wagtailmenus.context_processors.wagtailmenus",
     "sites_conformes.core.context_processors.skiplinks",
-    "sites_conformes.core.context_processors.mega_menus",
 ])
 ```
 
@@ -123,6 +133,10 @@ HOST_URL = os.getenv("HOST_URL", "localhost")
 HOST_PROTO = os.getenv("HOST_PROTO", "https")
 
 WAGTAIL_I18N_ENABLED = True
+
+# Modèle d’image fourni par le package (texte alternatif non prérempli
+# avec le titre de l’image). Obligatoire : les migrations du package en dépendent.
+WAGTAILIMAGES_IMAGE_MODEL = "sites_conformes_customimages.CustomImage"
 ```
 
 Voir {doc}`configuration` pour la liste complète des réglages disponibles.

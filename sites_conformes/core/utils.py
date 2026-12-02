@@ -1,9 +1,14 @@
-import re
-from html import unescape
+"""
+Generic helpers for images and sites, with no dependency on the project models.
+
+Helpers that need the project models (get or create pages, menus, collections…)
+live in `sites_conformes.core.services.accessors` to avoid circular imports.
+"""
+
 from io import BytesIO
 
-from bs4 import BeautifulSoup
 from django.core.files.images import ImageFile
+from dsfr.constants import IMAGE_RATIOS
 from wagtail.images import get_image_model
 from wagtail.models import Site
 
@@ -13,6 +18,9 @@ Image = get_image_model()
 def import_image(full_file_path: str, title: str):
     """
     Import an image to the Wagtail medias based on its full path and return it.
+
+    A new image is created at each call, even if the same file was already imported:
+    use `overwrite_image` to update an existing one.
     """
     with open(full_file_path, "rb") as image_file:
         image = Image(
@@ -35,6 +43,23 @@ def overwrite_image(image, full_file_path: str, title: str):
     return image
 
 
+def get_closest_image_ratio(image) -> str:
+    """
+    Returns the DSFR ratio class (such as "fr-ratio-4x3") closest to the proportions of an image,
+    or of any object with a width and a height, such as a rendition.
+
+    The DSFR displays the images of content medias in 16:9 when no ratio is chosen,
+    which distorts them: the closest ratio crops them as little as possible.
+    """
+    proportions = image.width / image.height
+
+    def distance(choice):
+        width, height = choice[1].split("x")
+        return abs(int(width) / int(height) - proportions)
+
+    return min(IMAGE_RATIOS, key=distance)[0]
+
+
 def get_default_site() -> Site:
     """
     Returns the default site, or the first one if none is set.
@@ -45,49 +70,3 @@ def get_default_site() -> Site:
         site = Site.objects.filter().first()
 
     return site  # type: ignore
-
-
-def get_streamblock_raw_text(block) -> str:
-    """
-    Get the raw text of a streamblock.
-    """
-
-    # Remove entirely some block types
-    removable_blocks = ["image", "alert", "video", "stepper", "separator", "html", "iframe"]
-
-    raw_text = ""
-    if block.block.name == "imageandtext":
-        raw_text += block.value["text"].source
-    elif block.block.name == "multicolumns":
-        for column in block.value["columns"]:
-            raw_text += get_streamblock_raw_text(column)
-    elif block.block.name not in removable_blocks:
-        raw_text += block.render()
-
-    return raw_text
-
-
-def get_streamfield_raw_text(streamfield, max_words: int | None = None) -> str:
-    """
-    Get the raw text of a streamfield. Used to pre-fill the search description field
-    """
-
-    raw_html = ""
-    raw_text = ""
-    for block in streamfield:
-        raw_html += get_streamblock_raw_text(block)
-
-    if not raw_html:
-        return ""
-
-    soup = BeautifulSoup(raw_html, "html.parser")
-    raw_text += soup.get_text(" ")
-
-    raw_text = unescape(raw_text)
-    raw_text = re.sub(r" +", " ", raw_text).strip()
-
-    if max_words:
-        words = raw_text.split()
-        raw_text = " ".join(words[:max_words]) + " […]"
-
-    return raw_text

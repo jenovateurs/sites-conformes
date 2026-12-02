@@ -4,10 +4,15 @@ Monkey patches applied to third-party libraries at startup.
 Applied from ``DashboardConfig.ready()``.
 """
 
+import logging
+
+from django import forms
 from django.contrib import messages
 from django.utils.translation import gettext_lazy as _
 from django_otp.plugins.otp_totp.models import TOTPDevice
 from wagtail_2fa import utils as wagtail_2fa_utils
+
+logger = logging.getLogger(__name__)
 
 
 def patch_wagtail_2fa_new_unconfirmed_device():
@@ -107,3 +112,160 @@ def patch_wagtail_2fa_device_form_field_order():
         self.order_fields(["name", "password", "otp_token"])
 
     DeviceForm.__init__ = __init__
+
+
+def patch_wagtail_2fa_device_form_password_check():
+    """
+    Ask for a code sent by email instead of the current password in the add/edit device form
+    when the user logged in through ProConnect.
+
+    ``DeviceForm`` (wagtail-2fa) checks the password with ``authenticate()``, which always
+    fails when the local login is disabled (PROCONNECT_ACTIVATED and SF_DISABLE_LOCAL_LOGIN:
+    ModelBackend is removed from AUTHENTICATION_BACKENDS) or when the user has no password
+    (accounts created through ProConnect). With WAGTAIL_2FA_REQUIRED=True, such a user would
+    be redirected to the add-device form on every admin page without any way to submit it.
+
+    If no email can be sent (DEFAULT_FROM_EMAIL not set, or user without email address),
+    adding a device is blocked: it must not be possible without any confirmation.
+    """
+
+    from wagtail_2fa.forms import DeviceForm
+
+    from sites_conformes.dashboard.services.email_code import (
+        check_email_code,
+        consume_email_code,
+        email_code_available,
+        password_check_available,
+    )
+
+    original_init = DeviceForm.__init__
+    original_clean = DeviceForm.clean
+    original_clean_otp_token = DeviceForm.clean_otp_token
+    original_save = DeviceForm.save
+
+    def __init__(self, request, **kwargs):
+        original_init(self, request, **kwargs)
+        self.email_code_unavailable = False
+        if password_check_available(request):
+            return
+
+        del self.fields["password"]
+        if email_code_available(request.user):
+            self.fields["email_code"] = forms.CharField(
+                label=_("Code received by email"),
+                max_length=6,
+                widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}),
+            )
+            self.order_fields(["name", "email_code", "otp_token"])
+        else:
+            self.email_code_unavailable = True
+
+    def clean_email_code(self):
+        code = self.cleaned_data.get("email_code")
+        if not check_email_code(self.request, code):
+            raise forms.ValidationError(_("Invalid or expired code. Please request a new one."))
+        return code
+
+    def clean_otp_token(self):
+        # Verifying a TOTP token consumes it: don't do it when the form is already invalid,
+        # so that the user can submit the same token again with the right confirmation.
+        if self.has_error("email_code") or self.has_error("password"):
+            return self.cleaned_data.get("otp_token")
+        return original_clean_otp_token(self)
+
+    def clean(self):
+        if self.email_code_unavailable:
+            raise forms.ValidationError(_("Two-factor authentication can't be set up without sending an email."))
+        return original_clean(self)
+
+    def save(self):
+        result = original_save(self)
+        if "email_code" in self.fields:
+            consume_email_code(self.request)
+        return result
+
+    DeviceForm.__init__ = __init__
+    DeviceForm.save = save
+    DeviceForm.clean_email_code = clean_email_code
+    DeviceForm.clean_otp_token = clean_otp_token
+    DeviceForm.clean = clean
+
+
+def patch_wagtail_2fa_token_form_device_selection():
+    """
+    Fix "invalid 2FA code" errors on login with django-otp >= 1.7.4.
+
+    Since django-otp 1.7.4 (https://github.com/django-otp/django-otp/pull/194),
+    ``OTPAuthenticationFormMixin._verify_token`` no longer tries each of the
+    user's devices when no ``otp_device`` was submitted: it raises a
+    ``device_required`` validation error instead. ``TokenForm`` (wagtail-2fa
+    1.8.0) has no ``otp_device`` field at all, so every login attempt fails,
+    whatever the code (and otp_form_v6.html renders any form error as
+    "Invalid code").
+
+    When no device was chosen, try each of the user's confirmed TOTP devices
+    in turn, which restores the pre-1.7.4 behaviour for the only device type
+    wagtail-2fa supports. Throttling still applies per device, via the
+    original ``_verify_token``.
+
+    Remove this patch once wagtail-2fa selects the device itself and the
+    ``wagtail-2fa`` dependency in pyproject.toml is upgraded past that version.
+    """
+
+    from wagtail_2fa.forms import TokenForm
+
+    original_verify_token = TokenForm._verify_token
+
+    def _verify_token(self, user, token, device=None):
+        if device is not None:
+            return original_verify_token(self, user, token, device)
+
+        devices = TOTPDevice.objects.devices_for_user(user, confirmed=True)
+        if not devices:
+            return original_verify_token(self, user, token, None)
+
+        error = None
+        for candidate in devices:
+            try:
+                return original_verify_token(self, user, token, candidate)
+            except forms.ValidationError as e:
+                error = e
+        raise error
+
+    TokenForm._verify_token = _verify_token
+
+
+def patch_wagtail_2fa_token_form_report_unexpected_errors():
+    """
+    Report unexpected 2FA login errors to Sentry.
+
+    otp_form_v6.html renders any ``TokenForm`` error as "Invalid code", which
+    hid the django-otp 1.7.4 ``device_required`` regression (see
+    ``patch_wagtail_2fa_token_form_device_selection``) from both users and us.
+
+    A wrong or missing code is the user's doing and stays silent. Any other
+    error carrying a code is logged at ERROR level, which the Sentry logging
+    integration sends as an event. Errors without a code are django-otp's
+    throttling messages ("too many failed attempts"), also user-driven, so
+    they stay silent too.
+    """
+
+    from wagtail_2fa.forms import TokenForm
+
+    expected_error_codes = {"invalid_token", "token_required"}
+    original_clean = TokenForm.clean
+
+    def clean(self):
+        try:
+            return original_clean(self)
+        except forms.ValidationError as e:
+            if e.code is not None and e.code not in expected_error_codes:
+                logger.error(
+                    "Unexpected 2FA login error for user %s: [%s] %s",
+                    self.user.pk,
+                    e.code,
+                    " ".join(e.messages),
+                )
+            raise
+
+    TokenForm.clean = clean

@@ -34,6 +34,10 @@ def getenv_bool(key: str, default: bool):
     return value.casefold() in ["1", "true"]
 
 
+def getenv_list(key: str, default: str) -> list[str]:
+    return os.getenv(key, default).replace(" ", "").split(",")
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -43,7 +47,7 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = getenv_bool("DEBUG", False)
 
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "127.0.0.1,.localhost").replace(" ", "").split(",")
+ALLOWED_HOSTS = getenv_list("ALLOWED_HOSTS", "127.0.0.1,.localhost")
 USE_X_FORWARDED_HOST = getenv_bool("USE_X_FORWARDED_HOST", False)
 
 HOST_PROTO = os.getenv("HOST_PROTO", "https")
@@ -63,6 +67,12 @@ SF_USE_WHITENOISE = getenv_bool("SF_USE_WHITENOISE", False)
 # /!\ Not recommended beyond 1 GB of media — prefer S3 for larger volumes.
 # Selection order: S3_HOST wins if set, then SF_USE_DB_STORAGE, then filesystem (default)
 SF_USE_DB_STORAGE = getenv_bool("SF_USE_DB_STORAGE", False)
+
+# Ask search engines not to index anything served by this instance (disabled by default)
+SF_NOINDEX = getenv_bool("SF_NOINDEX", False)
+
+# Let browsers and the CDN cache anonymous pages for this many seconds (0 = disabled, default)
+SF_PUBLIC_CACHE_MAX_AGE = int(os.getenv("SF_PUBLIC_CACHE_MAX_AGE", 0))
 
 INTERNAL_IPS = [
     "127.0.0.1",
@@ -103,6 +113,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "widget_tweaks",
     "dsfr",
+    "sites_conformes.customimages",
     "sites_conformes.core",
     "sites_conformes.blog",
     "sites_conformes.events",
@@ -133,6 +144,10 @@ if not TESTING and DEBUG and "localhost" in HOST_URL:
 # Middleware definition
 
 MIDDLEWARE = [
+    # Must stay first so that it also wraps WhiteNoise, inserted below
+    "sites_conformes.core.middleware.NoIndexMiddleware",
+    # Outside of the session and CSRF middlewares, to see the cookies they set
+    "sites_conformes.core.middleware.PublicCacheMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -147,7 +162,11 @@ MIDDLEWARE = [
 ]
 
 if SF_USE_WHITENOISE:
-    MIDDLEWARE.append("whitenoise.middleware.WhiteNoiseMiddleware")
+    # Right after SecurityMiddleware, so that static files skip the rest of the stack
+    MIDDLEWARE.insert(
+        MIDDLEWARE.index("django.middleware.security.SecurityMiddleware") + 1,
+        "whitenoise.middleware.WhiteNoiseMiddleware",
+    )
 
 # Only add this on a dev machine, outside of tests
 if not TESTING and DEBUG and "localhost" in HOST_URL:
@@ -191,7 +210,6 @@ TEMPLATES = [
                 "wagtail.contrib.settings.context_processors.settings",
                 "wagtailmenus.context_processors.wagtailmenus",
                 "sites_conformes.core.context_processors.skiplinks",
-                "sites_conformes.core.context_processors.mega_menus",
                 "sites_conformes.core.context_processors.iframe",
             ],
         },
@@ -346,16 +364,6 @@ if FORCE_SCRIPT_NAME and not STATIC_URL.startswith(FORCE_SCRIPT_NAME):
     STATIC_URL = f"{FORCE_SCRIPT_NAME}/{STATIC_URL}"
 
 
-# Allow Django to serve statics even in production if needed
-SF_PROD_SERVE_STATIC = getenv_bool("SF_PROD_SERVE_STATIC", False)
-if SF_PROD_SERVE_STATIC:
-    import mimetypes
-
-    mimetypes.add_type("application/javascript", ".js", True)
-    mimetypes.add_type("text/css", ".css", True)
-
-    WHITENOISE_STATIC_PREFIX = STATIC_URL
-
 STATICFILES_DIRS = (os.path.join(BASE_DIR, "sites_conformes/static"),)
 
 # Default primary key field type
@@ -423,7 +431,7 @@ LATEST_RELEASE_URL = os.getenv(
 # Human-facing releases page linked from the "new version available" notification (overridable for forks)
 RELEASES_URL = os.getenv("RELEASES_URL", "https://github.com/numerique-gouv/sites-conformes/releases")
 ADVERTISE_LATEST_VERSION = getenv_bool("ADVERTISE_LATEST_VERSION", True)
-
+WAGTAIL_ENABLE_UPDATE_CHECK = False  # Disable Wagtail's own update check, we use our own
 
 # Wagtailmenus: Obsolete, to be removed in a future version (replaced by "sites_conformes.menus")
 WAGTAILMENUS_FLAT_MENUS_HANDLE_CHOICES = (
@@ -451,8 +459,9 @@ WAGTAILMENUS_MAIN_MENUS_EDITABLE_IN_WAGTAILADMIN = False
 
 WAGTAILDOCS_MAX_UPLOAD_SIZE = int(os.getenv("WAGTAILDOCS_MAX_UPLOAD_SIZE", 10 * 1024 * 1024))  # 10MB
 
+WAGTAILIMAGES_IMAGE_MODEL = "sites_conformes_customimages.CustomImage"
 WAGTAILIMAGES_EXTENSIONS = ["gif", "jpg", "jpeg", "png", "webp", "svg"]
-WAGTAILDOCS_EXTENSIONS = ["pdf", "docx", "odt", "xlsx", "ods", "pptx", "odp", "csv", "txt"]
+WAGTAILDOCS_EXTENSIONS = getenv_list("WAGTAILDOCS_EXTENSIONS", "pdf,docx,odt,xlsx,ods,pptx,odp,csv,txt")
 SF_SCHEME_DEPENDENT_SVGS = getenv_bool("SF_SCHEME_DEPENDENT_SVGS", False)
 
 # Allows for complex Streamfields without completely removing checks
@@ -484,6 +493,9 @@ DSFR_MARK_OPTIONAL_FIELDS = getenv_bool("DSFR_MARK_OPTIONAL_FIELDS", True)
 # See https://wagtail-2fa.readthedocs.io/en/stable/
 WAGTAIL_2FA_REQUIRED = getenv_bool("WAGTAIL_2FA_REQUIRED", False)
 WAGTAIL_2FA_OTP_TOTP_NAME = os.getenv("WAGTAIL_2FA_OTP_TOTP_NAME", WAGTAIL_SITE_NAME)
+# Duration of the confirmation code sent by email to add a 2FA device after a ProConnect login
+SF_2FA_EMAIL_CODE_VALIDITY_DURATION = int(os.getenv("SF_2FA_EMAIL_CODE_VALIDITY_DURATION", 15 * 60))
+SF_2FA_EMAIL_CODE_MAX_ATTEMPTS = int(os.getenv("SF_2FA_EMAIL_CODE_MAX_ATTEMPTS", 3))
 
 # (Optional) ProConnect settings
 PROCONNECT_ACTIVATED = getenv_bool("PROCONNECT_ACTIVATED", False)
@@ -516,14 +528,22 @@ if PROCONNECT_ACTIVATED:
         "sites_conformes.proconnect",
     ]
 
-    AUTHENTICATION_BACKENDS = [
-        "django.contrib.auth.backends.ModelBackend",
-        "sites_conformes.proconnect.backends.OIDCAuthenticationBackend",
-    ]
+    if SF_DISABLE_LOCAL_LOGIN:
+        AUTHENTICATION_BACKENDS = []
+        WAGTAIL_PASSWORD_RESET_ENABLED = False
+        WAGTAIL_PASSWORD_MANAGEMENT_ENABLED = False
+        WAGTAILUSERS_PASSWORD_ENABLED = False
+    else:
+        AUTHENTICATION_BACKENDS = [
+            "django.contrib.auth.backends.ModelBackend",
+        ]
+
+    AUTHENTICATION_BACKENDS.append("sites_conformes.proconnect.backends.OIDCAuthenticationBackend")
 
     LOGOUT_URL = f"{FORCE_SCRIPT_NAME}/oidc/logout/"
 
 # CSRF
+CSRF_FAILURE_VIEW = "sites_conformes.core.views.csrf_failure"
 CSRF_TRUSTED_ORIGINS = []
 for host in ALLOWED_HOSTS:
     if host not in ["127.0.0.1", "localhost", ".localhost"]:
@@ -551,14 +571,18 @@ SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 # sites_conformes.core.middleware.IframeMiddleware.
 X_FRAME_OPTIONS = "SAMEORIGIN"
 
-# Sentry
+# Sentry config
 if sentry_dsn := os.getenv("SENTRY_DSN"):
     import sentry_sdk  # noqa: E402
 
+    # Share of requests traced for performance monitoring; tracing is
+    # disabled while unset.
+    traces_sample_rate = os.getenv("SENTRY_TRACES_SAMPLE_RATE")
     sentry_sdk.init(
         dsn=sentry_dsn,
-        send_default_pii=True,
+        send_default_pii=getenv_bool("SENTRY_SEND_DEFAULT_PII", False),
         environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
+        traces_sample_rate=float(traces_sample_rate) if traces_sample_rate else None,
     )
 
 SENTRY_USE_DEBUG_URL = getenv_bool("SENTRY_USE_DEBUG_URL", False)

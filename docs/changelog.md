@@ -7,6 +7,44 @@ pour la liste complète des versions.
 Les notes de mise à jour qui requièrent une action de l’opérateur (migration de
 schéma, gel des contributions, etc.) sont reprises ci-dessous.
 
+## Prochaine version - Suppression des données de l’ancien système de menus
+
+Les menus ont été convertis vers l’application `sites_conformes.menus` lors
+du passage à la v4. Cette version supprime ce qui restait de l’ancien
+système :
+
+- les entrées de l’application obsolète `wagtailmenus` (menus principaux,
+  menus « plats » et leurs éléments) sont effacées par la migration
+  `sites_conformes_menus.0004_delete_legacy_menu_entries` ;
+- les modèles `MegaMenu` et `MegaMenuCategory` de `sites_conformes_core`
+  et leurs tables sont supprimés ;
+- le processeur de contexte `sites_conformes.core.context_processors.mega_menus`
+  est déprécié : il ne fait plus rien et peut être retiré de vos réglages
+  `TEMPLATES`.
+
+:::{important}
+`wagtailmenus` reste installé dans cette version, car la conversion des
+anciens menus en a besoin. Il sera retiré dans une version ultérieure :
+**passez par cette version avant de monter vers celle-là**, sans quoi vos
+anciens menus ne seraient pas convertis.
+:::
+
+## Prochaine version - Fichiers statiques servis par WhiteNoise
+
+Quand `SF_USE_WHITENOISE=1`, les fichiers statiques étaient en réalité servis
+par `dj-static`, qui enveloppait l’application dans `config/wsgi.py` et
+interceptait les requêtes avant WhiteNoise. C’est désormais WhiteNoise qui les
+sert, compressés en gzip et brotli, avec un cache navigateur illimité pour les
+fichiers hashés par `collectstatic`.
+
+- La variable `SF_PROD_SERVE_STATIC` est supprimée : elle n’avait pas d’utilité
+  avec WhiteNoise et empêchait de servir les statiques depuis un sous-répertoire
+  (`FORCE_SCRIPT_NAME`). Vous pouvez la retirer de vos variables
+  d’environnement.
+- Si votre projet a son propre `settings.py`, placez
+  `whitenoise.middleware.WhiteNoiseMiddleware` juste après
+  `django.middleware.security.SecurityMiddleware` (voir {doc}`paquet/configuration`).
+
 ## v4.0.0 - Packagification
 
 Cette version transforme `sites-conformes` en package Python distribué sur

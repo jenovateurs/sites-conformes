@@ -68,7 +68,6 @@ du dépôt fournit un modèle complet et commenté.
 | `MEDIA_URL` | Préfixe d’URL des médias. | `medias/` (ou `db-storage/`) | ⚪ |
 | `STATIC_URL` | Préfixe d’URL des fichiers statiques. | `static/` | ⚪ |
 | `SF_USE_WHITENOISE` | Sert les fichiers statiques via WhiteNoise (pratique sans serveur web dédié). | `False` | 🟠 |
-| `SF_PROD_SERVE_STATIC` | Autorise Django à servir les statiques même en production. | `False` | ⚪ |
 | `SF_USE_DB_STORAGE` | Stocke les médias dans la base PostgreSQL (utile sur PaaS sans disque ; déconseillé au-delà d’1 Go). Voir {doc}`../donnees/stockage-medias`. | `False` | 🟠 |
 | `DATA_UPLOAD_MAX_MEMORY_SIZE` | Taille maximale des données de requête (formulaires, etc.), en octets. | `10485760` (10 Mo) | ⚪ |
 | `FILE_UPLOAD_MAX_MEMORY_SIZE` | Taille au-delà de laquelle un fichier téléversé est écrit sur disque plutôt que gardé en mémoire, en octets. | `2621440` (2,5 Mo) | ⚪ |
@@ -130,7 +129,7 @@ Tout ce bloc n’est lu que si `PROCONNECT_ACTIVATED` vaut `True`.
 | `PROCONNECT_DOMAIN` | Domaine du fournisseur ProConnect. | `fca.integ01.dev-agentconnect.fr` | 🟠 |
 | `PROCONNECT_API_ROOT` | Racine de l’API ProConnect. | *(déduit du domaine)* | ⚪ |
 | `PROCONNECT_USER_CREATION_FILTER` | Filtre restreignant les comptes créés (ex. par domaine e-mail). | *(vide)* | ⚪ |
-| `SF_DISABLE_LOCAL_LOGIN` | Désactive la connexion par identifiant/mot de passe classique (ProConnect uniquement). | `False` | ⚪ |
+| `SF_DISABLE_LOCAL_LOGIN` | Seul ProConnect permet de se connecter. Le formulaire identifiant/mot de passe, la réinitialisation et le changement de mot de passe sont désactivés. Les comptes créés dans l’admin n’ont pas de mot de passe : ils servent à autoriser à l’avance une connexion ProConnect par adresse e-mail. Avec la 2FA, l’envoi d’e-mails doit être configuré : voir {doc}`../fonctionnalites/2fa`. | `False` | ⚪ |
 | `LASUITE_DOMAINE_API_KEY` | Clé API La Suite (intégration domaine). | *(vide)* | ⚪ |
 
 ## Affichage et divers
@@ -141,10 +140,15 @@ Tout ce bloc n’est lu que si `PROCONNECT_ACTIVATED` vaut `True`.
 | `WAGTAILADMIN_PATH` | Adresse de la page d’administration. | `cms-admin/` | ⚪ |
 | `SF_DISABLE_TUTORIALS` | Masque le panneau de tutoriels dans le back-office. | `False` | ⚪ |
 | `SF_SCHEME_DEPENDENT_SVGS` | Adapte les SVG au thème clair/sombre. | `False` | ⚪ |
+| `SF_NOINDEX` | Demande aux moteurs de recherche de ne pas indexer le site (en-tête `X-Robots-Tag: noindex, nofollow`). | `False` | ⚪ |
+| `SF_PUBLIC_CACHE_MAX_AGE` | Durée (en secondes) pendant laquelle le navigateur et le CDN peuvent mettre en cache les pages vues par les visiteurs anonymes (en-tête `Cache-Control: public, max-age=…`, sans `Vary: Cookie`). Les réponses qui déposent un cookie (formulaires) et l’administration ne sont jamais mises en cache ; les visiteurs connectés reçoivent `Cache-Control: private`, mais peuvent voir la version anonyme servie par le CDN pendant cette durée. `0` désactive. | `0` | ⚪ |
 | `WAGTAILDOCS_MAX_UPLOAD_SIZE` | Taille maximale des documents téléversés (en octets). | `10485760` (10 Mo) | ⚪ |
+| `WAGTAILDOCS_EXTENSIONS` | Extensions de documents autorisées au téléversement, séparées par des virgules, sans point. La valeur remplace toute la liste. | `pdf,docx,odt,xlsx,ods,pptx,odp,csv,txt` | ⚪ |
 | `DSFR_USE_INTEGRITY_CHECKSUMS` | Active les sommes de contrôle d’intégrité du DSFR (peut entrer en conflit avec WhiteNoise). | `False` | ⚪ |
 | `DSFR_MARK_OPTIONAL_FIELDS` | Marque les champs optionnels (plutôt que les champs obligatoires) dans les formulaires DSFR. | `True` | ⚪ |
 | `WAGTAIL_2FA_OTP_TOTP_NAME` | Nom affiché dans l’application d’authentification TOTP (Google Authenticator, etc.). | *(valeur de `SITE_NAME`)* | ⚪ |
+| `SF_2FA_EMAIL_CODE_VALIDITY_DURATION` | Durée de validité (en secondes) du code envoyé par e-mail pour ajouter un appareil 2FA après une connexion ProConnect. Voir {doc}`../fonctionnalites/2fa`. | `900` | ⚪ |
+| `SF_2FA_EMAIL_CODE_MAX_ATTEMPTS` | Nombre d’essais erronés au-delà duquel ce code est refusé. Voir {doc}`../fonctionnalites/2fa`. | `3` | ⚪ |
 | `SEARCH_VIEW` | Chemin pointé vers une vue de résultats de recherche personnalisée (mode paquet). Voir {doc}`../paquet/recherche`. | `sites_conformes.core.views.SearchResultsView` | ⚪ |
 
 ## Notifications et mises à jour
@@ -160,10 +164,29 @@ surcharger pour les forks du projet.
 | `LATEST_RELEASE_URL` | Endpoint de l’API GitHub utilisé pour détecter la dernière version publiée. | API GitHub releases du dépôt | ⚪ |
 | `RELEASES_URL` | Page de releases liée depuis la notification de nouvelle version. | Page releases GitHub du dépôt | ⚪ |
 
+## Serveur applicatif (Gunicorn)
+
+Ces réglages sont lus par `gunicorn.conf.py` à la racine du dépôt, chargé
+automatiquement par Gunicorn quel que soit le mode de lancement (Procfile,
+Docker, systemd, `just run_gunicorn`). Fonctionnement et effet sur la mémoire :
+{doc}`gunicorn`.
+
+| Variable | Rôle | Défaut | Niveau |
+| --- | --- | --- | --- |
+| `GUNICORN_WORKERS` | Nombre de processus. À défaut, `WEB_CONCURRENCY` (défini par Scalingo) est utilisé. | `2` | ⚪ |
+| `GUNICORN_THREADS` | Nombre de threads par processus. | `1` | ⚪ |
+| `GUNICORN_TIMEOUT` | Délai (en secondes) avant qu’un processus bloqué soit redémarré. | `120` | ⚪ |
+| `GUNICORN_MAX_REQUESTS` | Nombre de requêtes traitées avant redémarrage d’un processus (limite les fuites mémoire). | `10000` | ⚪ |
+| `GUNICORN_MAX_REQUESTS_JITTER` | Aléa ajouté à `GUNICORN_MAX_REQUESTS` pour étaler les redémarrages. | `2500` | ⚪ |
+
 ## Supervision des erreurs (Sentry)
+
+Mode d’emploi complet : {doc}`sentry`.
 
 | Variable | Rôle | Défaut | Niveau |
 | --- | --- | --- | --- |
 | `SENTRY_DSN` | Adresse du projet Sentry. Sa présence active la remontée d’erreurs. | *(vide)* | ⚪ |
 | `SENTRY_ENVIRONMENT` | Nom de l’environnement signalé à Sentry. | `production` | ⚪ |
-| `SENTRY_USE_DEBUG_URL` | Activation de l’URL de test d’activation de Sentry | `False` | ⚪ |
+| `SENTRY_SEND_DEFAULT_PII` | Joint des données personnelles aux rapports (adresse IP, utilisateur connecté, cookies). Voir {doc}`sentry`. | `False` | ⚪ |
+| `SENTRY_TRACES_SAMPLE_RATE` | Proportion des requêtes mesurées pour le suivi des performances (entre `0` et `1`, par exemple `0.1`). Non définie : suivi désactivé. Voir {doc}`sentry`. | *(vide)* | ⚪ |
+| `SENTRY_USE_DEBUG_URL` | Active l’URL `/sentry-debug/`, qui déclenche volontairement une erreur pour tester Sentry. À désactiver après usage. | `False` | ⚪ |
